@@ -55,17 +55,41 @@ def save_state(state):
 # ---------- Vinted ----------
 
 class Vinted:
+    """Since Sept 2026 search lives at api.vinted.<tld>/svc-catalogue/items and
+    needs a bearer token, which the www site hands out as the access_token_web cookie."""
+
     def __init__(self, domain):
         self.base = f"https://www.{domain}"
+        self.api = f"https://api.{domain}/svc-catalogue/items"
         self.session = http.Session()
         self.session.headers.update(HEADERS)
-        self._get_cookies()
+        self._get_token()
 
-    def _get_cookies(self):
-        # Visiting the homepage gives the session cookie the API needs
+    def _get_token(self):
+        self.session.cookies.clear()
         r = self.session.get(self.base + "/", timeout=30, **IMPERSONATE)
         if r.status_code != 200:
             raise RuntimeError(f"Vinted homepage returned {r.status_code} (probably blocked)")
+        if not self._cookie("access_token_web"):
+            raise RuntimeError("Vinted didn't hand out a token (access_token_web cookie missing)")
+
+    def _cookie(self, name):
+        # last non-empty value; avoids errors when a cookie is set on two domains
+        jar = getattr(self.session.cookies, "jar", self.session.cookies)
+        vals = [c.value for c in jar if c.name == name and c.value]
+        return vals[-1] if vals else None
+
+    def _auth_headers(self):
+        h = {
+            "Accept": "application/json",
+            "Referer": self.base + "/",
+            "Origin": self.base,
+            "Authorization": f"Bearer {self._cookie('access_token_web')}",
+        }
+        anon = self._cookie("anon_id")
+        if anon:
+            h["x-anon-id"] = anon
+        return h
 
     def search(self, query, price_to=None, brand_ids=None, per_page=96):
         params = {
@@ -74,21 +98,25 @@ class Vinted:
             "per_page": per_page,
             "page": 1,
         }
-        if price_to:
+        if price_to:  # blank filters now cause a 400, so only send if set
             params["price_to"] = price_to
         if brand_ids:
-            params["brand_ids[]"] = brand_ids
-        url = self.base + "/api/v2/catalog/items"
-        r = self.session.get(url, params=params, timeout=30, **IMPERSONATE)
-        if r.status_code == 401:  # cookie expired: refresh once and retry
-            self._get_cookies()
-            r = self.session.get(url, params=params, timeout=30, **IMPERSONATE)
+            params["attribute_ids[brand]"] = ",".join(map(str, brand_ids))
+
+        def get():
+            return self.session.get(self.api, params=params, headers=self._auth_headers(),
+                                    timeout=30, **IMPERSONATE)
+
+        r = get()
+        if r.status_code in (401, 403):  # token expired: refresh once and retry
+            self._get_token()
+            r = get()
         if r.status_code != 200:
-            raise RuntimeError(f"search '{query}' returned {r.status_code}")
-        return [parse_item(i) for i in r.json().get("items", [])]
+            raise RuntimeError(f"search '{query}' returned {r.status_code}: {r.text[:150]}")
+        return [parse_item(i, self.base) for i in r.json().get("items", [])]
 
 
-def parse_item(raw):
+def parse_item(raw, base=""):
     def money(v):
         # Vinted has sent price both as "12.0" and as {"amount": "12.0", ...}
         if isinstance(v, dict):
@@ -98,16 +126,31 @@ def parse_item(raw):
         except (TypeError, ValueError):
             return None
 
+    title = raw.get("title", "")
+    # The new API puts brand/size/condition in a display block:
+    #   branded:   first_line = brand,  second_line = "size · condition"
+    #   unbranded: first_line = title,  second_line = "condition"
+    box = raw.get("item_box") or {}
+    first = box.get("first_line") or ""
+    parts = [p.strip() for p in (box.get("second_line") or "").split("·") if p.strip()]
+    brand = raw.get("brand_title") or (first if first and first != title else "")
+    size = raw.get("size_title") or (parts[0] if len(parts) >= 2 else "")
+    condition = raw.get("status") or (parts[-1] if parts else "")
+
+    url = raw.get("url", "")
+    if url.startswith("/"):  # URLs are now relative
+        url = base + url
+
     photo = raw.get("photo") or {}
     return {
         "id": str(raw["id"]),
-        "title": raw.get("title", ""),
+        "title": title,
         "price": money(raw.get("price")),
         "total": money(raw.get("total_item_price")),  # includes buyer protection fee
-        "brand": raw.get("brand_title", ""),
-        "size": raw.get("size_title", ""),
-        "condition": raw.get("status", ""),
-        "url": raw.get("url", ""),
+        "brand": brand,
+        "size": size,
+        "condition": condition,
+        "url": url,
         "photo": photo.get("url") or photo.get("full_size_url"),
     }
 
