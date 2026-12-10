@@ -1,0 +1,26 @@
+# Vinted deal finder settings. Edit the searches, then commit.
+
+domain: vinted.co.uk
+
+defaults:
+  discount: 0.4         # alert when price is 40%+ below the usual price for that search
+  min_samples: 30       # need this many prices seen before judging "usual"
+  history_size: 300     # how many recent prices to remember per search
+  min_price: 5          # ignore anything under £5 (swap/ISO junk listings)
+  exclude_words: [fake, replica, "iso", "in search of", swap, "not real", inspired, damaged]
+  # conditions: ["New with tags", "New without tags", "Very good"]   # uncomment to filter
+
+searches:
+  - query: orlebar brown
+    always_alert_under: 15    # always ping me under this price, even while still learning
+
+  - query: orlebar brown swim shorts
+    discount: 0.35
+
+  - query: orlebar brown polo
+    always_alert_under: 20
+
+  # Add more like this:
+  # - query: ralph lauren quarter zip
+  #   price_to: 40            # Vinted only returns items at or under this
+  #   discount: 0.5
