@@ -8,7 +8,8 @@ defaults:
   history_size: 300     # how many recent prices to remember per search
   min_price: 5          # ignore anything under £5 (swap/ISO junk listings)
   exclude_words: [fake, replica, "iso", "in search of", swap, "not real", inspired, damaged]
-  # conditions: ["New with tags", "New without tags", "Very good"]   # uncomment to filter
+  brands: [orlebar brown]   # ignore listings from any other brand
+  conditions: ["New with tags", "New without tags", "Very good"]
 
 searches:
   - query: orlebar brown

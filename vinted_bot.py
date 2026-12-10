@@ -213,8 +213,15 @@ def run_once(cfg, state, send=True):
         new = [i for i in items if i["id"] not in seen]
         print(f"[{name}] {len(items)} results, {len(new)} new")
 
+        # only keep listings from the brand(s) you want, so other brands' items
+        # neither alert you nor skew the "usual price"
+        brands = [b.lower() for b in s.get("brands", defaults.get("brands", []))]
+
         # oldest first so price history builds up in order
         for item in reversed(new):
+            if brands and not any(b in item["brand"].lower() for b in brands):
+                st["seen"].append(item["id"])
+                continue
             reason = None if first_run else evaluate(item, st["prices"], s, defaults)
             if reason:
                 alerts += 1
